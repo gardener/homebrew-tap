@@ -147,6 +147,14 @@ jobs:
         with:
           name: formula
 
+      - uses: gardener/cc-utils/.github/actions/github-auth@00522ef3e8504bc7be46394a239a390f112336f6 # 1.2883.0
+        id: token
+        with:
+          token-server: ${{ vars.FEDERATED_GITHUB_ACCESS_TOKEN_SERVER }}
+          repositories: ${{ github.event.repository.name }}
+          permissions: |
+            pull-requests: write
+
       - name: Prepare update branch
         id: branch
         shell: bash
@@ -157,7 +165,8 @@ jobs:
           ref="refs/heads/$branch"
           api="repos/$GITHUB_REPOSITORY/git"
 
-          if git diff --quiet HEAD -- "$COMPONENT.rb"; then
+          git add -- "$COMPONENT.rb"
+          if git diff --cached --quiet -- "$COMPONENT.rb"; then
             echo "::error::The $COMPONENT formula has no changes for $TAG."
             exit 1
           fi
@@ -177,14 +186,6 @@ jobs:
           branch: ${{ steps.branch.outputs.name }}
           message: update ${{ env.COMPONENT }} to ${{ env.TAG }}
           paths: ${{ env.COMPONENT }}.rb
-
-      - uses: gardener/cc-utils/.github/actions/github-auth@00522ef3e8504bc7be46394a239a390f112336f6 # 1.2883.0
-        id: token
-        with:
-          token-server: ${{ vars.FEDERATED_GITHUB_ACCESS_TOKEN_SERVER }}
-          repositories: ${{ github.event.repository.name }}
-          permissions: |
-            pull-requests: write
 
       - name: Create pull request
         env:
