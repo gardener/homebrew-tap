@@ -147,9 +147,6 @@ jobs:
         with:
           name: formula
 
-      - name: Setup Git Identity
-        uses: gardener/cc-utils/.github/actions/setup-git-identity@00522ef3e8504bc7be46394a239a390f112336f6 # 1.2883.0
-
       - uses: gardener/cc-utils/.github/actions/github-auth@00522ef3e8504bc7be46394a239a390f112336f6 # 1.2883.0
         id: token
         with:
@@ -158,33 +155,46 @@ jobs:
           permissions: |
             pull-requests: write
 
+      - name: Prepare update branch
+        id: branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch="ci-update-${COMPONENT}-${TAG}"
+          ref="refs/heads/$branch"
+          api="repos/$GITHUB_REPOSITORY/git"
+
+          git add -- "$COMPONENT.rb"
+          if git diff --cached --quiet -- "$COMPONENT.rb"; then
+            echo "::error::The $COMPONENT formula has no changes for $TAG."
+            exit 1
+          fi
+
+          exists="$(gh api "$api/matching-refs/heads/$branch" |
+            jq --arg ref "$ref" 'any(.[]; .ref == $ref)')"
+          if [[ "$exists" == false ]]; then
+            gh api "$api/refs" -f ref="$ref" -f sha="$(git rev-parse HEAD)" --silent
+          fi
+
+          echo "name=$branch" >> "$GITHUB_OUTPUT"
+
+      - name: Create signed formula commit
+        uses: gardener/cc-utils/.github/actions/signed-commit@00522ef3e8504bc7be46394a239a390f112336f6 # 1.2883.0
+        with:
+          token: ${{ github.token }}
+          branch: ${{ steps.branch.outputs.name }}
+          message: update ${{ env.COMPONENT }} to ${{ env.TAG }}
+          paths: ${{ env.COMPONENT }}.rb
+
       - name: Create pull request
         env:
-          GIT_PUSH_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ steps.token.outputs.token }}
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          BRANCH: ${{ steps.branch.outputs.name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          BASIC_AUTH="$(printf 'x-access-token:%s' "$GIT_PUSH_TOKEN" | base64 | tr -d '\n')"
-          AUTH_HEADER="AUTHORIZATION: basic $BASIC_AUTH"
-
-          echo "::add-mask::$GIT_PUSH_TOKEN"
-          echo "::add-mask::$BASIC_AUTH"
-          echo "::add-mask::$AUTH_HEADER"
-
-          git_with_auth() {
-            GIT_CONFIG_COUNT=1 \
-            GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
-            GIT_CONFIG_VALUE_0="$AUTH_HEADER" \
-            git "$@"
-          }
-
-          branch="ci-update-${COMPONENT}-${TAG}"
-          git switch -c "$branch"
-          git add "$COMPONENT.rb"
-          git commit -m "update $COMPONENT to $TAG"
-          git_with_auth push -u origin "$branch"
-          gh pr create \
-            --head "$branch" \
+          gh pr create --repo "$GITHUB_REPOSITORY" \
+            --head "$BRANCH" \
             --base "$DEFAULT_BRANCH" \
             --title "update $COMPONENT to $TAG" \
             --body "$(printf 'Updates Homebrew Formula for **%s** (%s).\n\n/area ops-productivity\n/kind enhancement' "$COMPONENT" "$TAG")"
